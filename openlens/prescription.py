@@ -21,6 +21,15 @@ COLUMNS = [
     "stop",
 ]
 
+#: Shown with the table and on the thickness column. The final row's value is
+#: not an inter-surface gap: it is the distance from the last lens surface to
+#: the image plane, so users can tell the two apart without reading the code.
+IMAGE_DISTANCE_NOTE = (
+    "The last surface's Thickness / Air Gap is the distance to the image "
+    "plane: the configured image plane when set, otherwise the back focal "
+    "length. Other rows are centre thicknesses or air gaps between surfaces."
+)
+
 
 def _fmt_radius(radius: float) -> str:
     if radius is None or not math.isfinite(radius):
