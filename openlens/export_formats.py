@@ -918,18 +918,41 @@ class ZemaxSystemImporter:
     """
 
     @staticmethod
-    def _parse_surfaces(text: str) -> List[Dict[str, Any]]:
+    def _warn(warnings: Optional[List[str]], message: str, *args: Any) -> str:
+        """Report one import diagnostic to the log and the caller.
+
+        Keeping the two in step is the point: the log is for developers and
+        the returned list is what the GUI shows, so a warning that only
+        reaches one of them is a diagnostic the user cannot act on. Callers
+        that pass no list still get the log record.
+        """
+        text = message % args if args else message
+        if warnings is not None:
+            warnings.append(text)
+        logger.warning(text)
+        return text
+
+    @staticmethod
+    def _parse_surfaces(text: str, warnings: Optional[List[str]] = None) -> List[Dict[str, Any]]:
         surfaces: List[Dict[str, Any]] = []
         current: Optional[Dict[str, Any]] = None
-        for raw in text.splitlines():
+        for line_number, raw in enumerate(text.splitlines(), start=1):
             line = raw.strip()
             if not line or line.startswith("!") or line.startswith("#"):
                 continue
             head = line.split(None, 1)
-            if head[0] == "SURF" and len(head) == 2 and head[1].split()[0].lstrip("-").isdigit():
-                if current is not None:
-                    surfaces.append(current)
-                current = {"id": int(head[1].split()[0])}
+            if head[0] == "SURF":
+                tokens = head[1].split() if len(head) > 1 else []
+                if tokens and tokens[0].lstrip("-").isdigit():
+                    if current is not None:
+                        surfaces.append(current)
+                    current = {"id": int(tokens[0]), "line": line_number}
+                else:
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: SURF has no surface number, ignored",
+                        line_number,
+                    )
                 continue
             if current is None:
                 continue
@@ -949,18 +972,35 @@ class ZemaxSystemImporter:
                     try:
                         current[key.lower()] = float(token)
                     except ValueError:
-                        logger.debug("Zemax import: bad %s value %r", key, token)
+                        ZemaxSystemImporter._warn(
+                            warnings,
+                            "Zemax import: line %d: %s value %r is not a number",
+                            line_number,
+                            key,
+                            token,
+                        )
             elif key == "WAVE":
                 token = rest.split()[0] if rest.split() else ""
                 try:
                     current["wave"] = float(token)
                 except ValueError:
-                    logger.debug("Zemax import: bad WAVE value %r", token)
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: WAVE value %r is not a number",
+                        line_number,
+                        token,
+                    )
             elif key in ("DECE", "TILT"):
                 try:
                     numbers = [float(value) for value in rest.split()]
                 except ValueError:
-                    logger.debug("Zemax import: bad %s values %r", key, rest)
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: %s values %r are not numbers",
+                        line_number,
+                        key,
+                        rest,
+                    )
                     continue
                 if key == "DECE" and len(numbers) >= 2:
                     current["dece"] = (numbers[0], numbers[1])
@@ -969,12 +1009,23 @@ class ZemaxSystemImporter:
             elif key == "PARM":
                 tokens = rest.split()
                 if len(tokens) < 2:
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: PARM needs an index and a value, got %r",
+                        line_number,
+                        rest,
+                    )
                     continue
                 try:
                     parameter = int(tokens[0])
                     value = float(tokens[1])
                 except ValueError:
-                    logger.debug("Zemax import: bad PARM values %r", rest)
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: PARM values %r are not numbers",
+                        line_number,
+                        rest,
+                    )
                     continue
                 current.setdefault("parm", {})[parameter] = value
             elif key == "GLAS":
@@ -984,9 +1035,22 @@ class ZemaxSystemImporter:
                 value = rest.strip()
                 if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
                     value = value[1:-1]
+                if not value:
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: GLAS has no material, using BK7",
+                        line_number,
+                    )
                 current["glas"] = value or "BK7"
             elif key == "TYPE":
-                current["type"] = rest.split()[0] if rest.split() else ""
+                value = rest.split()[0] if rest.split() else ""
+                if not value:
+                    ZemaxSystemImporter._warn(
+                        warnings,
+                        "Zemax import: line %d: TYPE has no value, assuming STANDARD",
+                        line_number,
+                    )
+                current["type"] = value
         if current is not None:
             surfaces.append(current)
         return surfaces
@@ -1006,6 +1070,9 @@ class ZemaxSystemImporter:
         asphere1: Optional[List[float]] = None,
         asphere2: Optional[List[float]] = None,
         wavelength: float = WAVELENGTH_D_LINE,
+        line: int = 0,
+        back_line: Optional[int] = None,
+        warnings: Optional[List[str]] = None,
     ) -> Optional[Lens]:
         """Validate one imported element and build a Lens, or return None.
 
@@ -1030,23 +1097,34 @@ class ZemaxSystemImporter:
             asphere1: Front even-asphere coefficients A4..A16 (PARM 2..8).
             asphere2: Back even-asphere coefficients A4..A16.
             wavelength: Design wavelength in nm from the WAVE keyword.
+            line: Source line of the element's front SURF, for diagnostics.
+            back_line: Source line of the closing SURF, when it differs.
+            warnings: Optional list that receives every diagnostic, in the
+                order it was reported.
 
         Returns:
             The validated Lens, or None if validation failed.
         """
+        where = f"line {line}: " if line else ""
+
         if r1 is None or r2 is None:
             side = "front" if r1 is None else "back"
-            logger.warning(
-                "Zemax import: element %d dropped, %s curvature (CURV) is not finite",
+            at = line if r1 is None else (back_line or line)
+            ZemaxSystemImporter._warn(
+                warnings,
+                "Zemax import: line %d: element %d dropped, %s curvature (CURV) is not finite",
+                at,
                 index,
                 side,
             )
             return None
 
         if ca1 is not None and ca1 > diameter:
-            logger.warning(
-                "Zemax import: element %d dropped, front clear aperture "
+            ZemaxSystemImporter._warn(
+                warnings,
+                "Zemax import: %selement %d dropped, front clear aperture "
                 "(%.3f mm) exceeds diameter (%.3f mm)",
+                where,
                 index,
                 ca1,
                 diameter,
@@ -1059,7 +1137,13 @@ class ZemaxSystemImporter:
         try:
             wavelength = validate_wavelength(wavelength)
         except ValidationError as exc:
-            logger.warning("Zemax import: element %d uses the default wavelength: %s", index, exc)
+            ZemaxSystemImporter._warn(
+                warnings,
+                "Zemax import: %selement %d uses the default wavelength: %s",
+                where,
+                index,
+                exc,
+            )
             wavelength = WAVELENGTH_D_LINE
         n = _material_design_index(material_name, wavelength)
         try:
@@ -1079,7 +1163,13 @@ class ZemaxSystemImporter:
             validate_clear_aperture(ca1, diameter, "clear aperture 1")
             validate_clear_aperture(ca2, diameter, "clear aperture 2")
         except ValidationError as exc:
-            logger.warning("Zemax import: element %d dropped: %s", index, exc)
+            ZemaxSystemImporter._warn(
+                warnings,
+                "Zemax import: %selement %d dropped: %s",
+                where,
+                index,
+                exc,
+            )
             return None
 
         # CONI -1 is a paraboloid. OpenLens stores it as a sag at the clear
@@ -1113,7 +1203,7 @@ class ZemaxSystemImporter:
         )
 
     @staticmethod
-    def _parse_unit_scale(text: str) -> float:
+    def _parse_unit_scale(text: str, warnings: Optional[List[str]] = None) -> float:
         """Millimetres per length unit declared by the file's UNIT header.
 
         Zemax writes ``UNIT MM`` or ``UNIT INCH``; older files also use
@@ -1124,11 +1214,12 @@ class ZemaxSystemImporter:
 
         Args:
             text: The whole .zmx file.
+            warnings: Optional list that receives the diagnostic.
 
         Returns:
             Factor that converts a length in the file to millimetres.
         """
-        for raw in text.splitlines():
+        for line_number, raw in enumerate(text.splitlines(), start=1):
             tokens = raw.strip().split()
             if len(tokens) < 2 or tokens[0].upper() != "UNIT":
                 continue
@@ -1137,12 +1228,43 @@ class ZemaxSystemImporter:
                 return 1.0
             if unit in ("IN", "INCH", "INCHES"):
                 return 25.4
-            logger.warning("Zemax import: unknown length unit %r, assuming millimetres", tokens[1])
+            ZemaxSystemImporter._warn(
+                warnings,
+                "Zemax import: line %d: unknown length unit %r, assuming millimetres",
+                line_number,
+                tokens[1],
+            )
             return 1.0
         return 1.0
 
     @staticmethod
-    def import_system(filename: str, name: str = "Imported System") -> OpticalSystem:
+    def import_system_with_warnings(
+        filename: str, name: str = "Imported System"
+    ) -> "tuple[OpticalSystem, List[str]]":
+        """Import a .zmx file and return its diagnostics with the model.
+
+        The diagnostics are what the GUI shows the user. Returning them from
+        the importer itself keeps that list complete: a handler attached to
+        one logger name missed warnings from helper modules, and could pick up
+        unrelated records from other threads.
+
+        Args:
+            filename: Path to the .zmx file.
+            name: Name for the rebuilt system.
+
+        Returns:
+            ``(system, warnings)`` where warnings is in the order reported.
+        """
+        warnings: List[str] = []
+        system = ZemaxSystemImporter.import_system(filename, name=name, warnings=warnings)
+        return system, warnings
+
+    @staticmethod
+    def import_system(
+        filename: str,
+        name: str = "Imported System",
+        warnings: Optional[List[str]] = None,
+    ) -> OpticalSystem:
         """Read a .zmx file into an OpticalSystem.
 
         All lengths and curvatures are normalised to millimetres once, right
@@ -1152,6 +1274,8 @@ class ZemaxSystemImporter:
         Args:
             filename: Path to the .zmx file.
             name: Name for the rebuilt system.
+            warnings: Optional list that receives every import diagnostic,
+                with the source line where one applies.
 
         Returns:
             OpticalSystem with elements, gaps, and stop (when present).
@@ -1162,8 +1286,8 @@ class ZemaxSystemImporter:
         reject_oversized_file(filename)
         with open(filename) as f:
             text = f.read()
-        surfaces = ZemaxSystemImporter._parse_surfaces(text)
-        scale = ZemaxSystemImporter._parse_unit_scale(text)
+        surfaces = ZemaxSystemImporter._parse_surfaces(text, warnings)
+        scale = ZemaxSystemImporter._parse_unit_scale(text, warnings)
         if scale != 1.0:
             # Curvature is the inverse of a length, so it scales the other
             # way; DISZ and DIAM are lengths. Non-finite values are marker
@@ -1208,8 +1332,10 @@ class ZemaxSystemImporter:
         for surf in surfaces:
             surface_type = surf.get("type", "STANDARD").upper()
             if surface_type not in ("STANDARD", "EVENASPH", ""):
-                logger.warning(
-                    "Zemax import: unsupported surface type %r skipped (surface %s)",
+                ZemaxSystemImporter._warn(
+                    warnings,
+                    "Zemax import: line %s: unsupported surface type %r skipped (surface %s)",
+                    surf.get("line", "?"),
                     surf.get("type", "STANDARD"),
                     surf.get("id", "?"),
                 )
@@ -1244,6 +1370,7 @@ class ZemaxSystemImporter:
                     "wave": surf.get("wave", WAVELENGTH_D_LINE),
                     "dece": surf.get("dece", (0.0, 0.0)),
                     "tilt": surf.get("tilt", (0.0, 0.0, 0.0)),
+                    "line": surf.get("line", 0),
                 }
                 cursor_x += disz
                 continue
@@ -1276,6 +1403,9 @@ class ZemaxSystemImporter:
                     asphere1=pending_front.get("asphere1"),
                     asphere2=_zemax_asphere_coefficients(surf),
                     wavelength=pending_front.get("wave", WAVELENGTH_D_LINE),
+                    line=pending_front.get("line", 0),
+                    back_line=surf.get("line"),
+                    warnings=warnings,
                 )
                 if lens is not None:
                     system.add_lens(lens, air_gap_before=pending_front["gap_before"])
@@ -1310,6 +1440,10 @@ class ZemaxSystemImporter:
                     try:
                         system.set_aperture_stop(gi, pending_stop["diameter"])
                     except ValueError as e:
-                        logger.debug("Zemax import: stop dropped: %s", e)
+                        ZemaxSystemImporter._warn(
+                            warnings,
+                            "Zemax import: stop dropped: %s",
+                            e,
+                        )
                     break
         return system

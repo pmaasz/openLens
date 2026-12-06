@@ -106,17 +106,6 @@ TAB_SHORTCUTS = (
 )
 
 
-class _ZemaxImportWarningCollector(logging.Handler):
-    """Collect warning messages emitted during a Zemax import."""
-
-    def __init__(self) -> None:
-        super().__init__(logging.WARNING)
-        self.messages: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.messages.append(record.getMessage())
-
-
 class OpenLensWindow(QMainWindow):
     """Main application window.
 
@@ -1410,15 +1399,10 @@ Ctrl+6         Tolerancing
             return
 
         def _compute():
-            collector = _ZemaxImportWarningCollector()
-            target_logger = logging.getLogger("openlens.export_formats")
-            target_logger.addHandler(collector)
-            try:
-                name = os.path.splitext(os.path.basename(filepath))[0] or "Imported System"
-                system = ZemaxSystemImporter.import_system(filepath, name=name)
-            finally:
-                target_logger.removeHandler(collector)
-            return system, collector.messages
+            name = os.path.splitext(os.path.basename(filepath))[0] or "Imported System"
+            # The importer returns its diagnostics, so the dialog cannot miss
+            # a warning from a helper module or pick up another thread's logs.
+            return ZemaxSystemImporter.import_system_with_warnings(filepath, name=name)
 
         worker = AnalysisWorker(_compute, self)
         self._zemax_import_worker = worker

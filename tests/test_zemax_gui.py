@@ -208,6 +208,8 @@ class TestZemaxGui(unittest.TestCase):
         message = warning.call_args[0][2]
         self.assertIn("Unsupported constructs", message)
         self.assertIn("unsupported surface type", message.lower())
+        # The dialog carries the location of the offending SURF block (#819).
+        self.assertIn("line 8", message)
 
 
 if __name__ == "__main__":
