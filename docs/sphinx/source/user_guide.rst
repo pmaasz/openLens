@@ -30,6 +30,25 @@ The **Selection** tab is the library browser. It supports:
 The default library is a per-user SQLite database. The status bar reports save
 and load failures; a failed save is never presented as a success.
 
+**File → New from Preset...** opens the stock/preset browser. Presets are
+read-only catalogue entries: filter by category or search by name, inspect the
+summary, and choose **Create**. The result is an independent copy in the
+library. A single-lens preset opens in the Lens Editor and an assembly preset
+opens in the Assembly Editor; either remains unsaved until you use **Save**.
+
+Prescription Tab
+^^^^^^^^^^^^^^^^
+
+The **Prescription** tab shows the active lens or assembly as a read-only
+surface table with radius, conic/parabolic term, thickness or air gap, material,
+clear and mechanical semi-diameters, coating, and aperture-stop rows. The last
+row's thickness is the distance from the rear surface to the image plane, not
+an inter-surface gap; hover the column for the same note.
+
+**Copy as CSV** puts the table on the clipboard and **Export CSV** writes it to
+a file. The table is a view of the model, so edit values in the Lens Editor or
+Assembly Editor.
+
 Lens Editor Tab
 ^^^^^^^^^^^^^^^
 
@@ -343,6 +362,28 @@ A lens stores its mount type, wavelength, temperature, conic/parabolic terms,
 clear apertures, bevels, coatings, and metadata. An assembly stores its element
 order, air gaps, stop, alignment, and tolerance metadata. Round-tripping through
 SQLite or JSON preserves those fields.
+
+Zemax Prescription Import and Export
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**File → Import → Zemax Prescription (.zmx, simplified dialect)...** reads a
+sequential ``.zmx`` file into the assembly editor, and **File → Export** writes
+the active lens or assembly in the same dialect. Lengths and curvatures are
+converted from the file's ``UNIT`` header to millimetres on import.
+
+The dialect covers the sequential prescription OpenLens models: ``SURF``
+blocks with ``TYPE``, ``CURV``, ``DISZ``, ``DIAM``, ``GLAS``, ``CONIC``, and
+``STOP``; asphere coefficients and coating labels are written when present.
+It is a readable interchange format, not a full OpticStudio interchange. A
+foreign file's unsupported constructs are skipped and reported in a warning
+dialog with the source line, for example:
+
+.. code-block:: text
+
+   Zemax import: line 8: unsupported surface type 'COORDBRK' skipped
+
+Import failures leave the current lens or assembly untouched. Coatings survive
+as labels only: the thin-film stack itself is not represented in ``.zmx``.
 
 Undo, Redo, and Safety
 ----------------------
