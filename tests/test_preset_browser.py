@@ -29,7 +29,7 @@ class TestPresetLibraryUsage(unittest.TestCase):
         all_presets = library.list_presets()
         self.assertTrue(all_presets)
 
-        first_category = categories[0]
+        first_category = all_presets[0].category
         filtered = library.list_presets(first_category)
         self.assertTrue(filtered)
         self.assertTrue(all(p.category == first_category for p in filtered))
@@ -57,6 +57,33 @@ class TestPresetLibraryUsage(unittest.TestCase):
         self.assertEqual(preset.lens.radius_of_curvature_1, original_r1)
         # A second copy is unaffected by edits to the first.
         self.assertNotEqual(copy2.radius_of_curvature_1, copy1.radius_of_curvature_1)
+
+    def test_assembly_presets_are_listed_and_copied_independently(self):
+        library = get_preset_library()
+        presets = library.list_assembly_presets()
+        self.assertTrue(presets)
+        preset = presets[0]
+        self.assertIn(preset.category, library.list_categories())
+        self.assertIn(preset, library.list_all_presets())
+        self.assertIn(preset, library.search_presets(preset.name))
+
+        copy1 = library.get_assembly_copy(preset.name)
+        copy2 = library.get_assembly_copy(preset.name)
+        self.assertIsNotNone(copy1)
+        self.assertIsNotNone(copy2)
+        self.assertNotEqual(copy1.id, preset.system.id)
+        self.assertNotEqual(copy1.id, copy2.id)
+        self.assertEqual(len(copy1.elements), len(preset.system.elements))
+        # Every element gets its own identity too.
+        self.assertNotEqual(
+            {e.lens.id for e in copy1.elements},
+            {e.lens.id for e in preset.system.elements},
+        )
+
+        original_r1 = preset.system.elements[0].lens.radius_of_curvature_1
+        copy1.elements[0].lens.radius_of_curvature_1 = original_r1 + 5.0
+        self.assertEqual(preset.system.elements[0].lens.radius_of_curvature_1, original_r1)
+        self.assertNotEqual(copy2.elements[0].lens.radius_of_curvature_1, original_r1 + 5.0)
 
 
 @unittest.skipUnless(PYSIDE_AVAILABLE, "PySide6 not available")
@@ -145,6 +172,33 @@ class TestPresetBrowserGui(unittest.TestCase):
         # Independence from preset library.
         created.radius_of_curvature_1 = created.radius_of_curvature_1 + 5.0
         self.assertNotEqual(preset.lens.radius_of_curvature_1, created.radius_of_curvature_1)
+
+    def test_gui_action_adds_assembly_preset(self):
+        library = get_preset_library()
+        preset = library.list_assembly_presets()[0]
+        created = library.get_assembly_copy(preset.name)
+
+        class FakeDialog:
+            DialogCode = self.PresetBrowserDialog.DialogCode
+
+            def __init__(self, *a, **k):
+                pass
+
+            def exec(self):
+                return self.DialogCode.Accepted
+
+            def selected_copy(self):
+                return created
+
+        before = len(self.window._assemblies)
+        with mock.patch("openlens.gui.dialogs.preset_browser.PresetBrowserDialog", FakeDialog):
+            self.window._on_new_from_preset()
+
+        self.assertEqual(len(self.window._assemblies), before + 1)
+        self.assertIs(self.window._current_assembly, created)
+        self.assertIsNone(self.window._current_lens)
+        self.assertIn(created, self.window._assemblies)
+        self.assertEqual(self.window._editor_tabs.currentIndex(), 1)
 
 
 if __name__ == "__main__":
