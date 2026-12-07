@@ -5,11 +5,12 @@ Common lens designs and industry standard templates
 """
 
 import uuid
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional, Union
 from dataclasses import dataclass
 
 from .constants import FLAT_RADIUS
 from .lens import Lens
+from .optical_system import OpticalSystem
 
 
 @dataclass
@@ -20,6 +21,19 @@ class LensPreset:
     category: str
     description: str
     lens: Lens
+    manufacturer: Optional[str] = None
+    part_number: Optional[str] = None
+    typical_use: Optional[str] = None
+
+
+@dataclass
+class AssemblyPreset:
+    """A preset multi-element optical system."""
+
+    name: str
+    category: str
+    description: str
+    system: OpticalSystem
     manufacturer: Optional[str] = None
     part_number: Optional[str] = None
     typical_use: Optional[str] = None
@@ -161,8 +175,43 @@ class PresetLibrary:
 
     def __init__(self):
         self.presets: Dict[str, LensPreset] = {}
+        self.assembly_presets: Dict[str, AssemblyPreset] = {}
         self._load_common_presets()
         self._load_catalog_presets()
+        self._load_assembly_presets()
+
+    def _load_assembly_presets(self):
+        """Load example multi-element systems.
+
+        The imports stay local so the lens catalogue remains usable without
+        pulling in the design/seed helpers unless an assembly preset is asked
+        for.
+        """
+        from .optical_system import create_doublet
+        from .seed_data import build_nikon_series_e_system
+
+        doublet = create_doublet(focal_length=100.0, diameter=25.0)
+        doublet.name = "100mm Achromatic Doublet"
+        self.add_assembly_preset(
+            AssemblyPreset(
+                name=doublet.name,
+                category="Assemblies",
+                description="Cemented crown/flint doublet, 100mm focal length",
+                system=doublet,
+                typical_use="Chromatic correction, general imaging",
+            )
+        )
+
+        nikon = build_nikon_series_e_system()
+        self.add_assembly_preset(
+            AssemblyPreset(
+                name=nikon.name,
+                category="Example Systems",
+                description="Six-element 50mm f/1.8 from US4234242 Example 2",
+                system=nikon,
+                typical_use="Full assembly example and starting point",
+            )
+        )
 
     def _load_catalog_presets(self):
         """Load the migrated catalogue entries as typed LensPreset objects."""
@@ -362,29 +411,68 @@ class PresetLibrary:
         """Add a preset to the library"""
         self.presets[preset.name] = preset
 
+    def add_assembly_preset(self, preset: AssemblyPreset):
+        """Add an assembly preset to the library."""
+        self.assembly_presets[preset.name] = preset
+
     def get_preset(self, name: str) -> Optional[LensPreset]:
         """Get preset by name"""
         return self.presets.get(name)
 
+    def get_assembly_preset(self, name: str) -> Optional[AssemblyPreset]:
+        """Get an assembly preset by name."""
+        return self.assembly_presets.get(name)
+
     def list_presets(self, category: Optional[str] = None) -> List[LensPreset]:
-        """List all presets, optionally filtered by category"""
+        """List all single-lens presets, optionally filtered by category"""
         if category:
             return [p for p in self.presets.values() if p.category == category]
         return list(self.presets.values())
 
+    def list_assembly_presets(self, category: Optional[str] = None) -> List[AssemblyPreset]:
+        """List all assembly presets, optionally filtered by category."""
+        if category:
+            return [p for p in self.assembly_presets.values() if p.category == category]
+        return list(self.assembly_presets.values())
+
+    def list_all_presets(
+        self, category: Optional[str] = None
+    ) -> List[Union[LensPreset, AssemblyPreset]]:
+        """List single lenses and assemblies together, lenses first."""
+        return self.list_presets(category) + self.list_assembly_presets(category)
+
     def list_categories(self) -> List[str]:
         """Get list of all categories"""
-        categories = set(p.category for p in self.presets.values())
+        categories = {p.category for p in self.presets.values()}
+        categories.update(p.category for p in self.assembly_presets.values())
         return sorted(categories)
 
-    def search_presets(self, query: str) -> List[LensPreset]:
-        """Search presets by name or description"""
+    def search_presets(self, query: str) -> List[Union[LensPreset, AssemblyPreset]]:
+        """Search all presets by name or description"""
         query_lower = query.lower()
-        results = []
-        for preset in self.presets.values():
-            if query_lower in preset.name.lower() or query_lower in preset.description.lower():
-                results.append(preset)
-        return results
+        return [
+            preset
+            for preset in self.list_all_presets()
+            if query_lower in preset.name.lower() or query_lower in preset.description.lower()
+        ]
+
+    def get_assembly_copy(self, preset_name: str) -> Optional[OpticalSystem]:
+        """Return an independent copy of an assembly preset.
+
+        The system and every element lens get fresh ids so instantiating a
+        preset twice never collides in the SQLite library or shares mutable
+        state with the preset.
+        """
+        preset = self.get_assembly_preset(preset_name)
+        if preset is None:
+            return None
+
+        system = OpticalSystem.from_dict(preset.system.to_dict())
+        system.id = uuid.uuid4().hex
+        for element in system.elements:
+            element.lens.id = uuid.uuid4().hex
+            element.lens_id = element.lens.id
+        return system
 
     def get_lens_copy(self, preset_name: str) -> Optional[Lens]:
         """Get a copy of the lens from a preset.

@@ -284,7 +284,7 @@ class TestCategoriesAreCoherent(unittest.TestCase):
         library = PresetLibrary()
         for category in library.list_categories():
             with self.subTest(category=category):
-                self.assertTrue(library.list_presets(category=category))
+                self.assertTrue(library.list_all_presets(category=category))
 
     def test_unknown_category_returns_empty(self):
         self.assertEqual(PresetLibrary().list_presets(category="nope"), [])

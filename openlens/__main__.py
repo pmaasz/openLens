@@ -1002,24 +1002,20 @@ class OpenLensWindow(QMainWindow):
         self._update_status(f"Created: {lens.name}")
 
     def _on_new_from_preset(self) -> None:
-        """Create a new lens by copying a read-only preset into the workspace."""
+        """Create a lens or assembly by copying a read-only preset."""
         from openlens.gui.dialogs.preset_browser import PresetBrowserDialog
 
         self._flush_pending_edit()
         dialog = PresetBrowserDialog(self)
         if dialog.exec() != PresetBrowserDialog.DialogCode.Accepted:
             return
-        lens = dialog.selected_copy()
-        if lens is None:
+        target = dialog.selected_copy()
+        if target is None:
             return
-        self._lenses.append(lens)
-        self._current_lens = lens
-        self._current_assembly = None
-        self._show_assembly_editor(False)
-        self._editor_tabs.setCurrentIndex(0)
-        self._lens_editor.load_lens(lens)
-        self._update_all_tabs()
-        self._update_status(f"Created from preset: {lens.name}")
+        self._load_lens_from_data(target)
+        if isinstance(target, OpticalSystem):
+            self._editor_tabs.setCurrentIndex(1)
+        self._update_status(f"Created from preset: {target.name}")
 
     def _on_new_lens_from_target(self) -> None:
         """Open the goal-driven wizard and add its result to the library."""

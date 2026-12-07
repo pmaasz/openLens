@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Union
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...preset_library import LensPreset, get_preset_library
+from ...preset_library import AssemblyPreset, LensPreset, get_preset_library
 
 
 def _fmt(value: Optional[float], suffix: str = "") -> str:
@@ -43,8 +43,8 @@ class PresetBrowserDialog(QDialog):
         self.setWindowTitle("New from Preset")
         self.resize(720, 480)
         self._library = get_preset_library()
-        self._presets: list[LensPreset] = []
-        self._selected: Optional[LensPreset] = None
+        self._presets: list[Union[LensPreset, AssemblyPreset]] = []
+        self._selected: Optional[Union[LensPreset, AssemblyPreset]] = None
         self._build_ui()
         self._refresh_list()
 
@@ -87,22 +87,23 @@ class PresetBrowserDialog(QDialog):
     def _refresh_list(self) -> None:
         query = self._search.text().strip().lower()
         category = self._category.currentText()
-        presets = self._library.list_presets(None if category == "All categories" else category)
+        presets = self._library.list_all_presets(None if category == "All categories" else category)
         if query:
             presets = [
                 p for p in presets if query in p.name.lower() or query in p.description.lower()
             ]
         self._presets = presets
 
-        current_name = self._selected.name if self._selected else None
+        current_key = self._preset_key(self._selected) if self._selected else None
         self._list.blockSignals(True)
         self._list.clear()
         selected_item = None
         for preset in self._presets:
+            key = self._preset_key(preset)
             item = QListWidgetItem(preset.name)
-            item.setData(Qt.ItemDataRole.UserRole, preset.name)
+            item.setData(Qt.ItemDataRole.UserRole, key)
             self._list.addItem(item)
-            if preset.name == current_name:
+            if key == current_key:
                 selected_item = item
         self._list.blockSignals(False)
 
@@ -123,13 +124,29 @@ class PresetBrowserDialog(QDialog):
             self._details.clear()
             self._create_btn.setEnabled(False)
             return
-        name = current.data(Qt.ItemDataRole.UserRole)
-        preset = self._library.get_preset(str(name)) if name is not None else None
+        key = current.data(Qt.ItemDataRole.UserRole)
+        preset = self._find_preset(key)
         self._selected = preset
         self._create_btn.setEnabled(preset is not None)
         self._details.setPlainText(self._format_preset(preset) if preset else "")
 
-    def _format_preset(self, preset: LensPreset) -> str:
+    @staticmethod
+    def _preset_key(preset: Union[LensPreset, AssemblyPreset]) -> str:
+        """Identify a preset across the two preset kinds."""
+        kind = "assembly" if isinstance(preset, AssemblyPreset) else "lens"
+        return f"{kind}:{preset.name}"
+
+    def _find_preset(self, key: object) -> Optional[Union[LensPreset, AssemblyPreset]]:
+        if not isinstance(key, str) or ":" not in key:
+            return None
+        kind, name = key.split(":", 1)
+        if kind == "assembly":
+            return self._library.get_assembly_preset(name)
+        return self._library.get_preset(name)
+
+    def _format_preset(self, preset: Union[LensPreset, AssemblyPreset]) -> str:
+        if isinstance(preset, AssemblyPreset):
+            return self._format_assembly_preset(preset)
         lens = preset.lens
         focal = None
         try:
@@ -138,6 +155,7 @@ class PresetBrowserDialog(QDialog):
             focal = None
         lines = [
             f"Name: {preset.name}",
+            "Type: Single lens",
             f"Category: {preset.category}",
             f"Description: {preset.description}",
             f"Manufacturer: {preset.manufacturer or 'N/A'}",
@@ -151,8 +169,34 @@ class PresetBrowserDialog(QDialog):
         ]
         return "\n".join(lines)
 
+    def _format_assembly_preset(self, preset: AssemblyPreset) -> str:
+        system = preset.system
+        focal = None
+        try:
+            focal = system.get_system_focal_length()
+        except Exception:
+            focal = None
+        stop = system.get_aperture_stop()
+        lines = [
+            f"Name: {preset.name}",
+            "Type: Assembly",
+            f"Category: {preset.category}",
+            f"Description: {preset.description}",
+            f"Manufacturer: {preset.manufacturer or 'N/A'}",
+            f"Part number: {preset.part_number or 'N/A'}",
+            f"Typical use: {preset.typical_use or 'N/A'}",
+            "",
+            "Optical summary",
+            f"Elements: {len(system.elements)}",
+            f"Focal length: {_fmt(focal, ' mm')}",
+            f"Aperture stop: {'yes' if stop else 'no'}",
+        ]
+        return "\n".join(lines)
+
     def selected_copy(self):
-        """Return an independent copy of the selected preset lens, or None."""
+        """Return an independent Lens or OpticalSystem copy, or None."""
         if self._selected is None:
             return None
+        if isinstance(self._selected, AssemblyPreset):
+            return self._library.get_assembly_copy(self._selected.name)
         return self._library.get_lens_copy(self._selected.name)
