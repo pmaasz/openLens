@@ -10,6 +10,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -29,6 +30,16 @@ from ...validation import reject_non_finite_numbers, reject_oversized_file
 
 logger = logging.getLogger(__name__)
 
+#: Menu labels for batch export, mapped to :data:`BATCH_FORMATS` keys.
+BATCH_FORMAT_CHOICES = (
+    ("STL", "stl"),
+    ("STEP", "step"),
+    ("ISO 10110 (SVG)", "iso10110"),
+    ("Report", "report"),
+    ("JSON", "json"),
+    ("Zemax (.zmx)", "zemax"),
+)
+
 
 class SelectionTab(BaseTab):
     """Browse, load and manage the SQLite lens/assembly library."""
@@ -47,6 +58,7 @@ class SelectionTab(BaseTab):
         layout.addWidget(self._filter)
 
         self._list_widget = QListWidget()
+        self._list_widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._list_widget.itemSelectionChanged.connect(self._update_buttons)
         self._list_widget.itemDoubleClicked.connect(lambda _item: self._on_load())
         layout.addWidget(self._list_widget)
@@ -87,6 +99,10 @@ class SelectionTab(BaseTab):
         self._export_btn = QPushButton("Export...")
         self._export_btn.clicked.connect(self._on_export)
         buttons.addWidget(self._export_btn)
+
+        self._batch_export_btn = QPushButton("Export Selected...")
+        self._batch_export_btn.clicked.connect(self._on_batch_export)
+        buttons.addWidget(self._batch_export_btn)
 
         layout.addLayout(buttons)
         self._update_buttons()
@@ -167,6 +183,17 @@ class SelectionTab(BaseTab):
             self._export_btn,
         ):
             button.setEnabled(has_selection)
+        self._batch_export_btn.setEnabled(bool(self._list_widget.selectedItems()))
+
+    def _selected_items(self):
+        """The highlighted models as ``(kind, model)`` pairs, in list order."""
+        by_key = {(kind, model.id): (kind, model) for kind, model in self._library_items()}
+        selected = []
+        for item in self._list_widget.selectedItems():
+            key = item.data(Qt.ItemDataRole.UserRole)
+            if key in by_key:
+                selected.append(by_key[key])
+        return selected
 
     def _status(self, message: str) -> None:
         """Report an action on the window's status bar."""
@@ -296,3 +323,46 @@ class SelectionTab(BaseTab):
         kind, model = selected
         self._window()._set_current_item(model, is_assembly=kind == "assembly")
         self._window()._on_save_as()
+
+    def _on_batch_export(self) -> None:
+        """Export every selected record into one directory, one file each."""
+        selected = self._selected_items()
+        if not selected:
+            return
+
+        labels = [label for label, _kind in BATCH_FORMAT_CHOICES]
+        choice, accepted = QInputDialog.getItem(
+            self, "Export Selected", "Format:", labels, 0, False
+        )
+        if not accepted:
+            return
+        kind = dict(BATCH_FORMAT_CHOICES)[choice]
+
+        directory = QFileDialog.getExistingDirectory(self, "Choose export folder")
+        if not directory:
+            return
+
+        results = self._window()._export_service.export_batch(
+            [model for _kind, model in selected], directory, kind
+        )
+        failures = [(target, result) for target, result in results if not result.ok]
+        exported = len(results) - len(failures)
+        if failures:
+            details = "\n".join(
+                f"- {target.name}: {result.error}" for target, result in failures[:20]
+            )
+            if len(failures) > 20:
+                details += f"\n- ... and {len(failures) - 20} more"
+            QMessageBox.warning(
+                self,
+                "Export finished with errors",
+                f"Exported {exported} of {len(results)} items to:\n{directory}\n\n"
+                f"Failed:\n{details}",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Export complete",
+                f"Exported {exported} items to:\n{directory}",
+            )
+        self._status(f"Batch export: {exported} exported, {len(failures)} failed")
