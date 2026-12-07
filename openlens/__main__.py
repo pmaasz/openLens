@@ -1419,9 +1419,10 @@ Ctrl+6         Tolerancing
                     "Simplified .zmx import (not a full OpticStudio interchange). "
                     "Unsupported constructs were reported:\n\n" + shown,
                 )
-            self._load_lens_from_data(system)
+            target = self._zemax_import_target(system)
+            self._load_lens_from_data(target)
             self._save_to_database()
-            self._update_status(f"Imported Zemax prescription: {system.name}")
+            self._update_status(f"Imported Zemax prescription: {target.name}")
 
         def _failed(message):
             logger.error("Zemax import failed: %s", message)
@@ -1438,6 +1439,33 @@ Ctrl+6         Tolerancing
         worker.finished.connect(lambda: setattr(self, "_zemax_import_worker", None))
         self._update_status("Importing Zemax prescription...")
         worker.start()
+
+    def _zemax_import_target(self, system: OpticalSystem) -> Any:
+        """Choose between a standalone lens and an assembly for an import.
+
+        A single-element file imported as an assembly cannot be edited in the
+        Lens Editor or saved as a library lens, so offer the reducible case.
+        Anything the Lens model cannot hold keeps the system (see
+        ``OpticalSystem.to_standalone_lens``).
+
+        Args:
+            system: The freshly imported system.
+
+        Returns:
+            A standalone Lens when the user chose it, otherwise *system*.
+        """
+        lens = system.to_standalone_lens()
+        if lens is None:
+            return system
+        answer = QMessageBox.question(
+            self,
+            "Single-lens prescription",
+            f"'{system.name}' describes one lens with no assembly-specific "
+            "settings.\n\nOpen it as a standalone lens?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return lens if answer == QMessageBox.StandardButton.Yes else system
 
     def _on_export_zemax(self) -> None:
         """Export the active lens or assembly as a simplified Zemax .zmx prescription."""

@@ -17,6 +17,7 @@ from .lens import Lens, json_safe_radii, validate_image_plane_x
 from .casing import Casing, casing_interference, validate_casing
 from .aperture_shape import ApertureShape
 from .constants import (
+    EPSILON,
     WAVELENGTH_D_LINE,
     WAVELENGTH_C_LINE,
     WAVELENGTH_F_LINE,
@@ -1159,6 +1160,66 @@ class OpticalSystem:
                 A, B, C, D = (A + d_gap * C, B + d_gap * D, C, D)
 
         return A, B, C, D
+
+    def to_standalone_lens(self) -> Optional[Lens]:
+        """Return an independent Lens when this system adds no system-level data.
+
+        A one-element system is not automatically reducible: a stop, casing,
+        decenter/tilt, a non-zero first position, extra air gaps, multiple
+        configurations or a nested assembly are things a Lens cannot hold.
+        Only a configuration that loses none of those is converted.
+
+        The returned lens is a copy with its own id. Image plane, fields,
+        object distance and metadata are carried over, and the system name
+        becomes the lens name.
+
+        Returns:
+            A standalone Lens, or None when this system is not reducible.
+        """
+        if len(self.elements) != 1:
+            return None
+        if self.aperture_stop_gap is not None or self.casing is not None:
+            return None
+        if len(self.configurations) > 1:
+            return None
+        if any(abs(gap.thickness) > EPSILON for gap in self.air_gaps):
+            return None
+        if any(
+            abs(float(gap)) > EPSILON
+            for config in self.configurations
+            for gap in config.get("air_gaps", [])
+        ):
+            return None
+
+        element = self.elements[0]
+        if abs(element.position) > EPSILON:
+            return None
+        if any(
+            abs(value) > EPSILON
+            for value in (
+                element.decenter_y,
+                element.decenter_z,
+                element.tilt_x,
+                element.tilt_y,
+                element.tilt_z,
+            )
+        ):
+            return None
+        # A flat element list cannot tell a root element from one nested in an
+        # assembly; the node tree can.
+        if len(self.root.children) != 1 or not self.root.children[0].is_element:
+            return None
+
+        data = element.lens.to_dict()
+        data["id"] = uuid.uuid4().hex
+        data["name"] = self.name or data.get("name", "Lens")
+        data["image_plane_x_mm"] = self.image_plane_x_mm
+        data["fields"] = [field.to_dict() for field in self.fields]
+        data["object_distance_mm"] = self.object_distance_mm
+        metadata = dict(data.get("metadata") or {})
+        metadata.update(self.metadata)
+        data["metadata"] = metadata
+        return Lens.from_dict(data)
 
     def calculate_back_focal_length(self, n_overrides=None) -> Optional[float]:
         """Calculate Back Focal Length (BFL) of the system."""
