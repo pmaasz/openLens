@@ -182,6 +182,34 @@ class TestSelectionTab(unittest.TestCase):
             data = json.load(handle)
         self.assertEqual(data["name"], "Alpha Lens")
 
+    def test_compare_opens_dialog_for_selected_lenses(self):
+        self._add_fixtures()
+        second = Lens(name="Gamma Lens")
+        self.window._lenses.append(second)
+        self.tab.refresh()
+        self._row("lens", self.lens).setSelected(True)
+        self._row("lens", second).setSelected(True)
+        self.assertTrue(self.tab._compare_btn.isEnabled())
+
+        captured = {}
+
+        class FakeDialog:
+            def __init__(self, lenses, parent):
+                captured["lenses"] = lenses
+
+            def exec(self):
+                return 0
+
+        with mock.patch("openlens.gui.dialogs.lens_comparison.LensComparisonDialog", FakeDialog):
+            self.tab._on_compare()
+
+        self.assertEqual([lens.name for lens in captured["lenses"]], ["Alpha Lens", "Gamma Lens"])
+
+    def test_compare_is_disabled_with_fewer_than_two_lenses(self):
+        self._add_fixtures()
+        self._row("lens", self.lens).setSelected(True)
+        self.assertFalse(self.tab._compare_btn.isEnabled())
+
     def test_batch_export_writes_one_file_per_selected_row(self):
         self._add_fixtures()
         self._row("lens", self.lens).setSelected(True)

@@ -104,6 +104,10 @@ class SelectionTab(BaseTab):
         self._batch_export_btn.clicked.connect(self._on_batch_export)
         buttons.addWidget(self._batch_export_btn)
 
+        self._compare_btn = QPushButton("Compare")
+        self._compare_btn.clicked.connect(self._on_compare)
+        buttons.addWidget(self._compare_btn)
+
         layout.addLayout(buttons)
         self._update_buttons()
 
@@ -183,7 +187,9 @@ class SelectionTab(BaseTab):
             self._export_btn,
         ):
             button.setEnabled(has_selection)
-        self._batch_export_btn.setEnabled(bool(self._list_widget.selectedItems()))
+        selected = self._selected_items()
+        self._batch_export_btn.setEnabled(bool(selected))
+        self._compare_btn.setEnabled(sum(1 for kind, _model in selected if kind == "lens") >= 2)
 
     def _selected_items(self):
         """The highlighted models as ``(kind, model)`` pairs, in list order."""
@@ -366,3 +372,12 @@ class SelectionTab(BaseTab):
                 f"Exported {exported} items to:\n{directory}",
             )
         self._status(f"Batch export: {exported} exported, {len(failures)} failed")
+
+    def _on_compare(self) -> None:
+        """Open the selected lenses in the comparison dialog."""
+        from ..dialogs.lens_comparison import LensComparisonDialog
+
+        selected = [model for kind, model in self._selected_items() if kind == "lens"]
+        if len(selected) < 2:
+            return
+        LensComparisonDialog(selected, self).exec()
