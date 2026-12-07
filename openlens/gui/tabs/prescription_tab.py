@@ -16,7 +16,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ...prescription import COLUMNS, build_prescription_rows, rows_to_csv
+from ...prescription import (
+    COLUMNS,
+    IMAGE_DISTANCE_NOTE,
+    build_prescription_rows,
+    rows_to_csv,
+)
 from .base_tab import BaseTab
 
 logger = logging.getLogger(__name__)
@@ -44,11 +49,20 @@ class PrescriptionTab(BaseTab):
         title.setStyleSheet("font-weight: bold; font-size: 13px;")
         layout.addWidget(title)
 
-        self._hint = QLabel("Read-only. Values update when the design changes.")
+        self._hint = QLabel(
+            "Read-only. Values update when the design changes. "
+            "The last surface's thickness is the image distance."
+        )
+        self._hint.setWordWrap(True)
+        self._hint.setToolTip(IMAGE_DISTANCE_NOTE)
         layout.addWidget(self._hint)
 
         self._table = QTableWidget(0, len(COLUMNS))
         self._table.setHorizontalHeaderLabels(_HEADERS)
+        self._table.setToolTip(IMAGE_DISTANCE_NOTE)
+        thickness_header = self._table.horizontalHeaderItem(3)
+        if thickness_header is not None:
+            thickness_header.setToolTip(IMAGE_DISTANCE_NOTE)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setAlternatingRowColors(True)

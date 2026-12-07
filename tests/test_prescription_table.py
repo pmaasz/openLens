@@ -3,11 +3,26 @@
 
 import csv
 import io
+import os
+import sys
 import unittest
 
 from openlens.lens import Lens
 from openlens.optical_system import create_doublet
-from openlens.prescription import COLUMNS, build_prescription_rows, rows_to_csv
+from openlens.prescription import (
+    COLUMNS,
+    IMAGE_DISTANCE_NOTE,
+    build_prescription_rows,
+    rows_to_csv,
+)
+
+try:
+    from PySide6.QtWidgets import QApplication
+
+    PYSIDE_AVAILABLE = True
+except ImportError:  # pragma: no cover - environment guard
+    QApplication = None  # type: ignore
+    PYSIDE_AVAILABLE = False
 
 
 class TestPrescriptionRows(unittest.TestCase):
@@ -101,6 +116,28 @@ class TestPrescriptionRows(unittest.TestCase):
                 "clear_semi_diameter,mech_semi_diameter,coating,stop\n"
             ),
         )
+
+    def test_image_distance_note_is_explicit(self):
+        self.assertIn("image plane", IMAGE_DISTANCE_NOTE)
+        self.assertIn("back focal", IMAGE_DISTANCE_NOTE)
+
+
+@unittest.skipUnless(PYSIDE_AVAILABLE, "PySide6 not available")
+class TestPrescriptionTabExplainsLastSurface(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.environ.get("DISPLAY", "") == "" and sys.platform.startswith("linux"):
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_thickness_header_and_hint_explain_image_distance(self):
+        from openlens.gui.tabs.prescription_tab import PrescriptionTab
+
+        tab = PrescriptionTab()
+        self.assertIn("image distance", tab._hint.text().lower())
+        self.assertIn("image plane", tab._table.horizontalHeaderItem(3).toolTip())
+        self.assertIn("back focal", tab._table.toolTip())
+        tab.deleteLater()
 
 
 if __name__ == "__main__":
