@@ -6,6 +6,7 @@ Functional tests for Lens Comparison Mode
 import os
 import sys
 import tempfile
+import csv
 
 import unittest
 from unittest import mock
@@ -307,6 +308,88 @@ class TestComparisonEdgeCases(unittest.TestCase):
                 self.assertLess(diff_data["range"], 0.01)
 
         print("✓ Correctly identified identical lenses")
+
+
+class TestComparisonMissingMetrics(unittest.TestCase):
+    """A failed metric is N/A, never a zero that reads as perfection (#785)."""
+
+    def setUp(self):
+        self.afocal = Lens(
+            name="Afocal",
+            radius_of_curvature_1=1e12,
+            radius_of_curvature_2=1e12,
+            thickness=5.0,
+            diameter=25.0,
+            material="BK7",
+        )
+        self.good = Lens(
+            name="Good",
+            radius_of_curvature_1=50.0,
+            radius_of_curvature_2=-50.0,
+            thickness=5.0,
+            diameter=25.0,
+            material="BK7",
+        )
+
+    def test_missing_values_are_none_not_zero(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.afocal)
+        result = comparator.compare()[0]
+
+        self.assertIsNone(result.focal_length)
+        self.assertIsNone(result.f_number)
+        self.assertIsNone(result.numerical_aperture)
+        self.assertIsNone(result.rms_spot)
+        self.assertIsNone(result.chromatic_aberration)
+        self.assertTrue(result.warnings)
+
+    def test_text_table_says_na_for_missing_values(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.afocal)
+        comparator.compare()
+
+        table = comparator.generate_comparison_table()
+
+        self.assertIn("N/A", table)
+        self.assertIn("zero optical power", table)
+
+    def test_csv_writes_na_and_the_warning(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.afocal)
+        comparator.add_lens(self.good)
+        comparator.compare()
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = os.path.join(temp, "compare.csv")
+            self.assertIsNone(comparator.export_to_csv(path))
+            with open(path, newline="", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["focal_length"], "N/A")
+        self.assertIn("zero optical power", rows[0]["warnings"])
+        self.assertNotEqual(rows[1]["focal_length"], "N/A")
+
+    def test_comparison_does_not_mutate_the_lenses(self):
+        before = self.good.to_dict()
+        comparator = LensComparator()
+        comparator.add_lens(self.good)
+        comparator.compare()
+        comparator.generate_comparison_table()
+
+        after = self.good.to_dict()
+        self.assertEqual(before, after)
+
+    def test_rows_include_first_order_and_seidel_metrics(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.good)
+        result = comparator.compare()[0]
+
+        self.assertIsNotNone(result.back_focal_length)
+        self.assertIsNotNone(result.f_number)
+        self.assertIsNotNone(result.rms_spot)
+        self.assertIsNotNone(result.edge_thickness)
+        self.assertIsNotNone(result.spherical_aberration)
 
 
 def run_tests():
