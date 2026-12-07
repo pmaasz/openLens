@@ -7,10 +7,11 @@ already degrades gracefully when PySide6 is missing.
 """
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from openlens.export_formats import ZemaxExporter, ZemaxSystemExporter
 from openlens.io.export import ISO10110Generator
@@ -23,6 +24,16 @@ from openlens.stl_export import export_lens_stl
 #: wavefront map uses 64; half that keeps the synchronous report export quick
 #: while still resolving the first 15 terms of a smooth wavefront.
 REPORT_WAVEFRONT_GRID = 32
+
+#: Batch-export formats and the file suffix each writes.
+BATCH_FORMATS = {
+    "stl": ".stl",
+    "step": ".step",
+    "iso10110": ".svg",
+    "report": ".txt",
+    "json": ".json",
+    "zemax": ".zmx",
+}
 
 
 @dataclass(frozen=True)
@@ -268,6 +279,74 @@ class ExportService:
             return self._success("report", path)
         except Exception as exc:
             return self._failure("report", path, exc)
+
+    @staticmethod
+    def _safe_stem(name: Any) -> str:
+        """Turn a record name into a filename stem without path separators."""
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name)).strip("._-")
+        return stem or "item"
+
+    @classmethod
+    def _unique_path(cls, directory: str, name: Any, suffix: str, used: Set[str]) -> str:
+        """Return a path in *directory* that no earlier item took.
+
+        Collisions get ``-2``, ``-3``, ...; an existing file on disk is not
+        overwritten. Names are remembered in *used* so two records with the
+        same name in one batch stay separate.
+        """
+        stem = cls._safe_stem(name)
+        candidate = Path(directory) / f"{stem}{suffix}"
+        counter = 2
+        while candidate.name in used or candidate.exists():
+            candidate = Path(directory) / f"{stem}-{counter}{suffix}"
+            counter += 1
+        used.add(candidate.name)
+        return str(candidate)
+
+    def export_batch(
+        self, targets: Iterable[Any], directory: str, kind: str, *, resolution: int = 50
+    ) -> List[Tuple[Any, ExportResult]]:
+        """Export every target into *directory*, continuing past failures.
+
+        Args:
+            targets: Lenses and/or assemblies to export.
+            directory: Existing destination directory.
+            kind: One of the :data:`BATCH_FORMATS` keys.
+            resolution: STL sampling resolution.
+
+        Returns:
+            One ``(target, result)`` pair per item, in input order. A failed
+            item does not stop the rest, and files already written by earlier
+            items are left in place.
+
+        Raises:
+            ValueError: If *kind* is not a known batch format.
+        """
+        if kind not in BATCH_FORMATS:
+            raise ValueError(f"Unknown batch export format: {kind}")
+
+        used: Set[str] = set()
+        results: List[Tuple[Any, ExportResult]] = []
+        for target in targets:
+            path = self._unique_path(
+                directory, getattr(target, "name", "item"), BATCH_FORMATS[kind], used
+            )
+            if kind == "stl":
+                result = self.export_stl(target, path, resolution=resolution)
+            elif kind == "step":
+                result = self.export_step(target, path)
+            elif kind == "iso10110":
+                result = self.export_iso10110(target, path)
+            elif kind == "report":
+                result = self.export_report(target, path)
+            elif kind == "zemax":
+                result = self.export_zemax(target, path)
+            elif isinstance(target, OpticalSystem):
+                result = self.save_system_json(target, path)
+            else:
+                result = self.save_lens_json(target, path)
+            results.append((target, result))
+        return results
 
     @staticmethod
     def _write_zernike_table(handle, target: Any) -> None:

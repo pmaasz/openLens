@@ -182,6 +182,29 @@ class TestSelectionTab(unittest.TestCase):
             data = json.load(handle)
         self.assertEqual(data["name"], "Alpha Lens")
 
+    def test_batch_export_writes_one_file_per_selected_row(self):
+        self._add_fixtures()
+        self._row("lens", self.lens).setSelected(True)
+        self._row("assembly", self.assembly).setSelected(True)
+        self.assertEqual(len(self.tab._selected_items()), 2)
+
+        with mock.patch(
+            "openlens.gui.tabs.selection_tab.QInputDialog.getItem",
+            return_value=("JSON", True),
+        ), mock.patch(
+            "openlens.gui.tabs.selection_tab.QFileDialog.getExistingDirectory",
+            return_value=self.temp_dir.name,
+        ), mock.patch(
+            "openlens.gui.tabs.selection_tab.QMessageBox.information"
+        ) as information:
+            self.tab._on_batch_export()
+
+        self.assertTrue(information.called)
+        self.assertEqual(
+            sorted(os.listdir(self.temp_dir.name)),
+            ["Alpha_Lens.json", "Beta_Assembly.json"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
