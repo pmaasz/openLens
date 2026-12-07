@@ -30,11 +30,12 @@ The **Selection** tab is the library browser. It supports:
 The default library is a per-user SQLite database. The status bar reports save
 and load failures; a failed save is never presented as a success.
 
-**File → New from Preset...** opens the stock/preset browser. Presets are
-read-only catalogue entries: filter by category or search by name, inspect the
-summary, and choose **Create**. The result is an independent copy in the
-library. A single-lens preset opens in the Lens Editor and an assembly preset
-opens in the Assembly Editor; either remains unsaved until you use **Save**.
+**New from Preset...** in the Selection tab or **File → New from Preset...**
+opens the stock/preset browser. Presets are read-only catalogue entries: filter
+by category or search by name, inspect the summary, and choose **Create**. The
+result is an independent copy in the library. A single-lens preset opens in the
+Lens Editor and an assembly preset opens in the Assembly Editor; either remains
+unsaved until you use **Save**.
 
 Prescription Tab
 ^^^^^^^^^^^^^^^^
