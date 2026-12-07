@@ -21,6 +21,7 @@ except ImportError:
     OpenLensWindow = None  # type: ignore
     PYSIDE_AVAILABLE = False
 
+from openlens.export_formats import ZemaxExporter
 from openlens.lens import Lens
 from openlens.optical_system import create_doublet
 
@@ -210,6 +211,70 @@ class TestZemaxGui(unittest.TestCase):
         self.assertIn("unsupported surface type", message.lower())
         # The dialog carries the location of the offending SURF block (#819).
         self.assertIn("line 8", message)
+
+    def _export_single_lens(self):
+        lens = Lens(
+            name="Singlet",
+            radius_of_curvature_1=50.0,
+            radius_of_curvature_2=-50.0,
+            thickness=5.0,
+            diameter=25.4,
+            material="BK7",
+        )
+        ZemaxExporter.export_lens(lens, self.zmx_path)
+        return lens
+
+    def test_single_lens_import_can_open_as_standalone_lens(self):
+        original = self._export_single_lens()
+        from PySide6.QtWidgets import QMessageBox
+
+        with mock.patch(
+            "openlens.__main__.QFileDialog.getOpenFileName",
+            return_value=(self.zmx_path, ""),
+        ), mock.patch("openlens.__main__.AnalysisWorker", _InlineWorker), mock.patch(
+            "openlens.__main__.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ) as question, mock.patch(
+            "openlens.__main__.QMessageBox.warning"
+        ), mock.patch(
+            "openlens.__main__.QMessageBox.critical"
+        ) as critical:
+            self.window._on_import_zemax()
+
+        self.assertTrue(question.called)
+        self.assertFalse(critical.called)
+        self.assertIsNone(self.window._current_assembly)
+        imported = self.window._current_lens
+        self.assertIsNotNone(imported)
+        self.assertIn(imported, self.window._lenses)
+        self.assertAlmostEqual(imported.radius_of_curvature_1, 50.0, places=6)
+        self.assertAlmostEqual(imported.radius_of_curvature_2, -50.0, places=6)
+        self.assertAlmostEqual(imported.thickness, 5.0, places=6)
+        # The file's name becomes the standalone lens's name.
+        self.assertEqual(imported.name, os.path.splitext(os.path.basename(self.zmx_path))[0])
+        self.assertNotEqual(imported.id, original.id)
+
+    def test_single_lens_import_can_stay_an_assembly(self):
+        self._export_single_lens()
+        from PySide6.QtWidgets import QMessageBox
+
+        with mock.patch(
+            "openlens.__main__.QFileDialog.getOpenFileName",
+            return_value=(self.zmx_path, ""),
+        ), mock.patch("openlens.__main__.AnalysisWorker", _InlineWorker), mock.patch(
+            "openlens.__main__.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ), mock.patch(
+            "openlens.__main__.QMessageBox.warning"
+        ), mock.patch(
+            "openlens.__main__.QMessageBox.critical"
+        ) as critical:
+            self.window._on_import_zemax()
+
+        self.assertFalse(critical.called)
+        self.assertIsNone(self.window._current_lens)
+        self.assertIsNotNone(self.window._current_assembly)
+        self.assertEqual(len(self.window._current_assembly.elements), 1)
 
 
 if __name__ == "__main__":
