@@ -46,11 +46,19 @@ class TestLensComparisonDialog(unittest.TestCase):
                 diameter=30.0,
                 material="SF11",
             ),
+            Lens(
+                name="C",
+                radius_of_curvature_1=75.0,
+                radius_of_curvature_2=-60.0,
+                thickness=4.0,
+                diameter=20.0,
+                material="Fused Silica",
+            ),
         ]
 
     def test_one_row_per_lens_and_expected_columns(self):
         dialog = self.Dialog(self.lenses)
-        self.assertEqual(dialog._table.rowCount(), 2)
+        self.assertEqual(dialog._table.rowCount(), 3)
         headers = [
             dialog._table.horizontalHeaderItem(column).text()
             for column in range(dialog._table.columnCount())
@@ -95,7 +103,7 @@ class TestLensComparisonDialog(unittest.TestCase):
 
             with open(path, newline="", encoding="utf-8") as handle:
                 rows = list(csv.DictReader(handle))
-        self.assertEqual([row["name"] for row in rows], ["A", "B"])
+        self.assertEqual([row["name"] for row in rows], ["A", "B", "C"])
         self.assertTrue(rows[0]["focal_length"])
         dialog.close()
 
