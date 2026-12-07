@@ -76,6 +76,10 @@ class SelectionTab(BaseTab):
         self._new_assembly_btn.clicked.connect(self._on_new_assembly)
         buttons.addWidget(self._new_assembly_btn)
 
+        self._new_preset_btn = QPushButton("New from Preset...")
+        self._new_preset_btn.clicked.connect(self._on_new_preset)
+        buttons.addWidget(self._new_preset_btn)
+
         self._duplicate_btn = QPushButton("Duplicate")
         self._duplicate_btn.clicked.connect(self._on_duplicate)
         buttons.addWidget(self._duplicate_btn)
@@ -223,6 +227,11 @@ class SelectionTab(BaseTab):
     def _on_new_assembly(self) -> None:
         """Create a new assembly through the window action."""
         self._window()._on_new_assembly()
+        self.refresh()
+
+    def _on_new_preset(self) -> None:
+        """Create an independent copy of a read-only stock preset."""
+        self._window()._on_new_from_preset()
         self.refresh()
 
     def _on_duplicate(self) -> None:

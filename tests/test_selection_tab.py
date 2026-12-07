@@ -110,6 +110,13 @@ class TestSelectionTab(unittest.TestCase):
         self.assertEqual(len(self.window._assemblies), before_assemblies + 1)
         self.assertIs(self.window._current_assembly, self.window._assemblies[-1])
 
+    def test_new_from_preset_button_reaches_the_window_action(self):
+        self._add_fixtures()
+        with mock.patch.object(self.window, "_on_new_from_preset") as new_from_preset:
+            self.tab._new_preset_btn.click()
+
+        new_from_preset.assert_called_once_with()
+
     def test_duplicate_assembly_gets_fresh_identities(self):
         self._add_fixtures()
         self.tab._list_widget.setCurrentItem(self._row("assembly", self.assembly))
