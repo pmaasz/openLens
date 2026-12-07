@@ -75,6 +75,30 @@ Build the full Sphinx site with `cd docs/sphinx && make html`.
 - **Advanced analysis:** Ghost analysis, beam synthesis, and diffraction PSF/MTF.
 - **Interoperability:** STL, STEP, ISO 10110 drawings, reports, and JSON interchange.
 
+## Scope and Limitations
+
+OpenLens models rotationally symmetric, refractive lens systems: single lenses
+and multi-element assemblies with spherical, conic, even-polynomial asphere,
+parabolic-sag, and Fresnel surfaces, an aperture stop, decentre/tilt, coatings,
+and camera mounts. Ray tracing is sequential through those elements, including
+total internal reflection and ghost paths.
+
+It is not a general optical design package. Out of scope:
+
+- reflective surfaces used as designed elements (mirrors), prisms, and other
+  folded or non-sequential components;
+- freeform and Zernike surfaces;
+- a CAD kernel or a plugin system;
+- full OpticStudio interoperability: the `.zmx` dialect is simplified (see the
+  [user guide](docs/sphinx/source/user_guide.rst)).
+
+The interactive simulation launches a parallel ray fan at one field angle per
+run. The model and analysis API accept a field list and a finite object
+distance, but the Simulation tab has no field-list editor.
+
+The scope decision and any future expansion are recorded in
+[#791](https://github.com/pmaasz/openLens/issues/791).
+
 ---
 
 ## Installation

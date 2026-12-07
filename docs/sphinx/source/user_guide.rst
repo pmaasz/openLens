@@ -10,6 +10,31 @@ number, see :doc:`scientific/index`.
    :local:
    :depth: 2
 
+Scope and Limitations
+---------------------
+
+OpenLens models rotationally symmetric, refractive lens systems: single lenses
+and multi-element assemblies with spherical, conic, even-polynomial asphere,
+parabolic-sag, and Fresnel surfaces, an aperture stop, decentre/tilt, coatings,
+and camera mounts. Ray tracing is sequential through those elements, including
+total internal reflection and ghost paths.
+
+It is not a general optical design package. Out of scope:
+
+- reflective surfaces used as designed elements (mirrors), prisms, and other
+  folded or non-sequential components;
+- freeform and Zernike surfaces;
+- a CAD kernel or a plugin system;
+- full OpticStudio interoperability: the ``.zmx`` dialect is simplified and
+  documented under Persistence and Interchange below.
+
+The interactive simulation launches a parallel ray fan at one field angle per
+run. The model and analysis API accept a field list and a finite object
+distance, but the Simulation tab has no field-list editor.
+
+The scope decision and any future expansion are recorded in
+`#791 <https://github.com/pmaasz/openLens/issues/791>`_.
+
 GUI Overview
 ------------
 
@@ -134,8 +159,7 @@ Simulation Tab
 
 The **Simulation** tab traces rays through a lens or assembly:
 
-- choose a parallel fan or point source;
-- set ray count, field angle, and ray height range;
+- choose a parallel fan and set its field angle, source height, and ray count;
 - trace at one or more wavelengths;
 - enable ghost reflections to inspect unwanted paths;
 - place the detector at an absolute image plane, or leave it on **Auto** for
