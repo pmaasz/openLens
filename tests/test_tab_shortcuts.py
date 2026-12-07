@@ -79,16 +79,18 @@ class TestTabShortcuts(unittest.TestCase):
         expected = {key for _, key, _ in main_window.TAB_SHORTCUTS}
         actual = {shortcut.key().toString() for shortcut in self.window._tab_shortcuts}
         self.assertEqual(actual, expected)
-        self.assertEqual(len(self.window._tab_shortcuts), 6)
+        self.assertEqual(len(self.window._tab_shortcuts), 7)
 
     def test_shortcut_selects_its_tab(self):
         """Emitting each shortcut switches to the matching editor tab."""
-        for index, _key, _name in main_window.TAB_SHORTCUTS:
+        for shortcut, (index, _key, _name) in zip(
+            self.window._tab_shortcuts, main_window.TAB_SHORTCUTS
+        ):
             if index == 1:
                 continue  # covered separately: the assembly tab starts hidden
             with self.subTest(index=index):
                 self.window._editor_tabs.setCurrentIndex(0)
-                self.window._tab_shortcuts[index].activated.emit()
+                shortcut.activated.emit()
                 QApplication.processEvents()
                 self.assertEqual(self.window._editor_tabs.currentIndex(), index)
 
