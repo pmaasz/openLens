@@ -41,6 +41,7 @@ from openlens.gui.tabs import (
     OptimizationTab,
     TolerancingTab,
     PrescriptionTab,
+    SelectionTab,
 )
 from openlens.gui.dialogs import StartupDialog, require_analysis_plot_dialog
 from openlens.gui.workers import stop_worker
@@ -103,6 +104,7 @@ TAB_SHORTCUTS = (
     (3, "Ctrl+4", "Performance"),
     (4, "Ctrl+5", "Optimization"),
     (5, "Ctrl+6", "Tolerancing"),
+    (7, "Ctrl+7", "Selection"),
 )
 
 
@@ -568,6 +570,9 @@ class OpenLensWindow(QMainWindow):
         self._prescription_tab = PrescriptionTab(self)
         self._editor_tabs.addTab(self._prescription_tab, "Prescription")
 
+        self._selection_tab = SelectionTab(self)
+        self._editor_tabs.addTab(self._selection_tab, "Selection")
+
         # Ctrl+1 ... Ctrl+6 were documented in the shortcuts dialog but never
         # created; the keys did nothing. Parent them to the window so they
         # live as long as it does.
@@ -819,6 +824,11 @@ class OpenLensWindow(QMainWindow):
 
     def _update_all_tabs(self) -> None:
         """Update all tab displays for current lens or assembly"""
+        # The library browser lists records, not the active model, so it must
+        # refresh even when nothing is current.
+        if hasattr(self, "_selection_tab"):
+            self._selection_tab.refresh()
+
         if not self._current_lens and not self._current_assembly:
             return
 
@@ -1293,6 +1303,7 @@ Ctrl+3         Simulation
 Ctrl+4         Performance
 Ctrl+5         Optimization
 Ctrl+6         Tolerancing
+Ctrl+7         Selection
 """
         QMessageBox.information(self, "Keyboard Shortcuts", shortcuts)
 

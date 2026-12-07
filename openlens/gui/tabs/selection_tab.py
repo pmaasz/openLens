@@ -1,32 +1,298 @@
 """
 OpenLens PySide6 Selection Tab
+Library browser for stored lenses and assemblies
 """
 
-from PySide6.QtWidgets import QVBoxLayout, QLabel, QListWidget
+import json
+import logging
+import uuid
+from typing import Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+)
+
 from .base_tab import BaseTab
+from ...lens import Lens, json_safe_radii
+from ...optical_system import OpticalSystem
+from ...validation import reject_non_finite_numbers, reject_oversized_file
+
+logger = logging.getLogger(__name__)
 
 
 class SelectionTab(BaseTab):
-    """Lens selection tab"""
+    """Browse, load and manage the SQLite lens/assembly library."""
 
     def _setup_ui(self) -> None:
-        """Setup UI.
-
-        Builds the title label and the lens library list widget.
-        """
+        """Build the filter, library list and record actions."""
         layout = QVBoxLayout(self)
 
         title = QLabel("Lens Library")
         title.setStyleSheet("font-size: 18px; font-weight: bold;")
         layout.addWidget(title)
 
+        self._filter = QLineEdit()
+        self._filter.setPlaceholderText("Filter by name or type...")
+        self._filter.textChanged.connect(self._populate)
+        layout.addWidget(self._filter)
+
         self._list_widget = QListWidget()
+        self._list_widget.itemSelectionChanged.connect(self._update_buttons)
+        self._list_widget.itemDoubleClicked.connect(lambda _item: self._on_load())
         layout.addWidget(self._list_widget)
 
-    def refresh(self) -> None:
-        """Refresh the lens list.
+        buttons = QHBoxLayout()
+        self._load_btn = QPushButton("Load")
+        self._load_btn.clicked.connect(self._on_load)
+        buttons.addWidget(self._load_btn)
 
-        Reloads the list from the parent window's current lens/system state.
+        self._new_lens_btn = QPushButton("New Lens")
+        self._new_lens_btn.clicked.connect(self._on_new_lens)
+        buttons.addWidget(self._new_lens_btn)
+
+        self._new_assembly_btn = QPushButton("New Assembly")
+        self._new_assembly_btn.clicked.connect(self._on_new_assembly)
+        buttons.addWidget(self._new_assembly_btn)
+
+        self._duplicate_btn = QPushButton("Duplicate")
+        self._duplicate_btn.clicked.connect(self._on_duplicate)
+        buttons.addWidget(self._duplicate_btn)
+
+        self._rename_btn = QPushButton("Rename")
+        self._rename_btn.clicked.connect(self._on_rename)
+        buttons.addWidget(self._rename_btn)
+
+        self._delete_btn = QPushButton("Delete")
+        self._delete_btn.clicked.connect(self._on_delete)
+        buttons.addWidget(self._delete_btn)
+
+        self._save_btn = QPushButton("Save")
+        self._save_btn.clicked.connect(self._on_save)
+        buttons.addWidget(self._save_btn)
+
+        self._import_btn = QPushButton("Import...")
+        self._import_btn.clicked.connect(self._on_import)
+        buttons.addWidget(self._import_btn)
+
+        self._export_btn = QPushButton("Export...")
+        self._export_btn.clicked.connect(self._on_export)
+        buttons.addWidget(self._export_btn)
+
+        layout.addLayout(buttons)
+        self._update_buttons()
+
+    def refresh(self) -> None:
+        """Reload the rows from the window's library."""
+        self._populate()
+
+    def on_show(self) -> None:
+        """Refresh the rows whenever the tab becomes visible."""
+        self.refresh()
+
+    def _window(self) -> Any:
+        """The owning main window.
+
+        Typed loosely because tabs are also embedded in test doubles that
+        expose only the window methods they exercise.
         """
-        # Placeholder - would load from storage
-        pass
+        return self._parent
+
+    def _library_items(self):
+        """The window's lenses and assemblies as ``(kind, model)`` pairs."""
+        window = self._window()
+        lenses = list(getattr(window, "_lenses", []) or [])
+        assemblies = list(getattr(window, "_assemblies", []) or [])
+        return [("lens", lens) for lens in lenses] + [
+            ("assembly", assembly) for assembly in assemblies
+        ]
+
+    def _populate(self) -> None:
+        """Rebuild the list, preserving the selected record and filter."""
+        key = self._selected_key()
+        query = self._filter.text().strip().lower()
+
+        self._list_widget.blockSignals(True)
+        self._list_widget.clear()
+        selected_item = None
+        for kind, model in self._library_items():
+            if query and query not in model.name.lower() and query not in kind:
+                continue
+            label = f"{model.name}  ({kind.title()})"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, (kind, model.id))
+            self._list_widget.addItem(item)
+            if (kind, model.id) == key:
+                selected_item = item
+        if selected_item is not None:
+            self._list_widget.setCurrentItem(selected_item)
+        self._list_widget.blockSignals(False)
+        self._update_buttons()
+
+    def _selected_key(self):
+        """The ``(kind, id)`` of the highlighted row, or None."""
+        current = self._list_widget.currentItem()
+        if current is None:
+            return None
+        return current.data(Qt.ItemDataRole.UserRole)
+
+    def _selected_item(self):
+        """The model behind the highlighted row, or None."""
+        key = self._selected_key()
+        if key is None:
+            return None
+        kind, item_id = key
+        for candidate_kind, model in self._library_items():
+            if candidate_kind == kind and model.id == item_id:
+                return kind, model
+        return None
+
+    def _update_buttons(self) -> None:
+        """Enable record actions only while a row is selected."""
+        has_selection = self._selected_key() is not None
+        for button in (
+            self._load_btn,
+            self._duplicate_btn,
+            self._rename_btn,
+            self._delete_btn,
+            self._export_btn,
+        ):
+            button.setEnabled(has_selection)
+
+    def _status(self, message: str) -> None:
+        """Report an action on the window's status bar."""
+        window = self._window()
+        if window is not None and hasattr(window, "_update_status"):
+            window._update_status(message)
+
+    def _on_load(self) -> None:
+        """Load the highlighted record into the matching editor."""
+        selected = self._selected_item()
+        if selected is None:
+            return
+        kind, model = selected
+        self._window()._set_current_item(model, is_assembly=kind == "assembly")
+
+    def _on_new_lens(self) -> None:
+        """Create a new standalone lens through the window action."""
+        self._window()._on_new_lens()
+        self.refresh()
+
+    def _on_new_assembly(self) -> None:
+        """Create a new assembly through the window action."""
+        self._window()._on_new_assembly()
+        self.refresh()
+
+    def _on_duplicate(self) -> None:
+        """Add an independent copy of the highlighted record."""
+        selected = self._selected_item()
+        if selected is None:
+            return
+        kind, model = selected
+        window = self._window()
+        if kind == "lens":
+            window._set_current_item(model, is_assembly=False)
+            window._on_duplicate_lens()
+            self.refresh()
+            return
+
+        copy = window._library_service.duplicate_assembly(model)
+        window._assemblies.append(copy)
+        window._set_current_item(copy, is_assembly=True)
+        window._save_to_database()
+        self.refresh()
+        self._status(f"Duplicated: {copy.name}")
+
+    def _on_rename(self) -> None:
+        """Rename the highlighted record and persist it."""
+        selected = self._selected_item()
+        if selected is None:
+            return
+        kind, model = selected
+        name, accepted = QInputDialog.getText(
+            self, f"Rename {kind.title()}", "Name:", text=model.name
+        )
+        name = name.strip()
+        if not accepted or not name or name == model.name:
+            return
+        model.name = name
+        window = self._window()
+        if window._save_to_database():
+            self._status(f"Renamed to: {name}")
+        if window._current_lens is model:
+            window._lens_editor.load_lens(model)
+        elif window._current_assembly is model:
+            window._assembly_tab_widget.load_system(model)
+        self.refresh()
+
+    def _on_delete(self) -> None:
+        """Delete the highlighted record after the window's confirmation."""
+        selected = self._selected_item()
+        if selected is None:
+            return
+        kind, model = selected
+        self._window()._set_current_item(model, is_assembly=kind == "assembly")
+        self._window()._confirm_and_delete_lens()
+        self.refresh()
+
+    def _on_save(self) -> None:
+        """Commit pending edits and save the library snapshot."""
+        self._window()._on_save()
+        self.refresh()
+
+    @staticmethod
+    def _fresh_ids(system: OpticalSystem) -> None:
+        """Give a loaded system and its element lenses new identities."""
+        system.id = uuid.uuid4().hex
+        for element in system.elements:
+            element.lens.id = uuid.uuid4().hex
+            element.lens_id = element.lens.id
+
+    def _on_import(self) -> None:
+        """Import a lens or assembly from a JSON interchange file."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import JSON", "", "JSON Files (*.json);;All Files (*)"
+        )
+        if not path:
+            return
+
+        try:
+            reject_oversized_file(path)
+            with open(path, "r") as handle:
+                data = json.load(handle)
+            data = json_safe_radii(data)
+            reject_non_finite_numbers(data, "imported file")
+            model: Any
+            if isinstance(data, dict) and data.get("type") == "OpticalSystem":
+                model = OpticalSystem.from_dict(data)
+                self._fresh_ids(model)
+            else:
+                model = Lens.from_dict(data)
+                model.id = uuid.uuid4().hex
+        except Exception as e:
+            logger.error("JSON import failed: %s", e)
+            QMessageBox.critical(self, "Import failed", f"Could not import '{path}':\n\n{e}")
+            return
+
+        self._window()._load_lens_from_data(model)
+        self._window()._save_to_database()
+        self.refresh()
+        self._status(f"Imported: {model.name}")
+
+    def _on_export(self) -> None:
+        """Export the highlighted record through the window's Save As action."""
+        selected = self._selected_item()
+        if selected is None:
+            return
+        kind, model = selected
+        self._window()._set_current_item(model, is_assembly=kind == "assembly")
+        self._window()._on_save_as()

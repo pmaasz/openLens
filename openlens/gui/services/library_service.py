@@ -6,11 +6,13 @@ sequences the storage calls, partitions the loaded library and classifies
 failures. It must not import Qt so the sequencing can be tested headlessly.
 """
 
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, List, Optional
 
 from openlens.database import LensInUseError
 from openlens.lens import Lens
+from openlens.optical_system import OpticalSystem
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,29 @@ class LibraryService:
         data.pop("id", None)
         data["name"] = f"{lens.name}{suffix}"
         return Lens.from_dict(data)
+
+    @staticmethod
+    def duplicate_assembly(system: OpticalSystem, *, suffix: str = " (copy)") -> OpticalSystem:
+        """Return a copy of *system* with fresh identities.
+
+        The system and every element lens get a new id, matching
+        :meth:`duplicate_lens`, so the copy cannot overwrite the original or
+        share mutable element state with it.
+
+        Args:
+            system: Assembly to clone.
+            suffix: Appended to the name.
+
+        Returns:
+            An independent assembly with the same optical properties.
+        """
+        copy = OpticalSystem.from_dict(system.to_dict())
+        copy.id = uuid.uuid4().hex
+        copy.name = f"{system.name}{suffix}"
+        for element in copy.elements:
+            element.lens.id = uuid.uuid4().hex
+            element.lens_id = element.lens.id
+        return copy
 
     @staticmethod
     def _is_assembly(item: Any) -> bool:
