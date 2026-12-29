@@ -283,20 +283,26 @@ class LensComparator:
         return diffs
 
     def rank_by_parameter(self, parameter: str, ascending: bool = True) -> List[ComparisonResult]:
-        """Rank lenses by a specific parameter"""
-        if not self.results:
-            return []
+        """Sort measured values and keep unmeasurable rows last in either direction."""
+        measured = []
+        missing = []
+        for result in self.results:
+            if getattr(result, parameter) is None:
+                missing.append(result)
+            else:
+                measured.append(result)
 
-        return sorted(self.results, key=lambda r: getattr(r, parameter), reverse=not ascending)
+        measured.sort(key=lambda row: getattr(row, parameter), reverse=not ascending)
+        return measured + missing
 
-    def get_best_overall(self, weights: Dict[str, float] = None) -> ComparisonResult:
+    def get_best_overall(
+        self, weights: Optional[Dict[str, float]] = None
+    ) -> Optional[ComparisonResult]:
+        """Return the highest-scoring lens with all weighted measurements.
+
+        Zero weights disable a criterion. Return None if no criteria are active
+        or no lens has all the required measurements.
         """
-        Get best lens based on weighted criteria
-        Lower is better for aberrations, higher for NA
-        """
-        if not self.results:
-            return None
-
         if weights is None:
             weights = {
                 "spherical_aberration": -1.0,  # Negative = lower is better
@@ -306,17 +312,23 @@ class LensComparator:
                 "airy_disk_radius": -1.0,
             }
 
-        scores = []
-        for result in self.results:
-            score = 0
-            for param, weight in weights.items():
-                value = getattr(result, param, None)
-                if isinstance(value, (int, float)):
-                    score += value * weight
-            scores.append(score)
+        criteria = {name: weight for name, weight in weights.items() if weight != 0}
+        if not criteria:
+            return None
 
-        best_idx = scores.index(max(scores))
-        return self.results[best_idx]
+        best = None
+        best_score = 0.0
+        for result in self.results:
+            score = 0.0
+            for param, weight in criteria.items():
+                value = getattr(result, param, None)
+                if not isinstance(value, (int, float)):
+                    break
+                score += value * weight
+            else:
+                if best is None or score > best_score:
+                    best, best_score = result, score
+        return best
 
     def generate_comparison_table(self) -> str:
         """Generate text table of comparison"""

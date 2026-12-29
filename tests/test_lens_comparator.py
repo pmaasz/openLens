@@ -343,6 +343,51 @@ class TestComparisonMissingMetrics(unittest.TestCase):
         self.assertIsNone(result.chromatic_aberration)
         self.assertTrue(result.warnings)
 
+    def test_ranking_keeps_unmeasurable_rows_last_in_both_directions(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.afocal)
+        comparator.add_lens(self.good)
+        comparator.add_lens(
+            Lens(
+                name="Long",
+                radius_of_curvature_1=80.0,
+                radius_of_curvature_2=-80.0,
+                thickness=5.0,
+                diameter=25.0,
+                material="BK7",
+            )
+        )
+        missing, short, long = comparator.compare()
+
+        self.assertEqual(comparator.rank_by_parameter("focal_length"), [short, long, missing])
+        self.assertEqual(
+            comparator.rank_by_parameter("focal_length", False), [long, short, missing]
+        )
+        self.assertEqual(comparator.results, [missing, short, long])
+        self.assertTrue(missing.warnings)
+
+    def test_best_overall_requires_each_weighted_measurement(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.afocal)
+        comparator.add_lens(self.good)
+        missing, good = comparator.compare()
+
+        self.assertIs(comparator.get_best_overall(), good)
+        weights = {"diameter": 1.0, "spherical_aberration": -1.0}
+        self.assertIs(comparator.get_best_overall(weights), good)
+        # A real zero is a valid score. A zero weight disables that criterion.
+        self.assertEqual(good.coma, 0.0)
+        self.assertIs(comparator.get_best_overall({"coma": -1.0}), good)
+        self.assertIs(comparator.get_best_overall({"diameter": 1.0, "coma": 0.0}), missing)
+        self.assertIsNone(comparator.get_best_overall({"diameter": 0.0}))
+
+    def test_best_overall_returns_none_without_a_measurable_candidate(self):
+        comparator = LensComparator()
+        comparator.add_lens(self.afocal)
+        comparator.compare()
+
+        self.assertIsNone(comparator.get_best_overall())
+
     def test_text_table_says_na_for_missing_values(self):
         comparator = LensComparator()
         comparator.add_lens(self.afocal)
